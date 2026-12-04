@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 CST = timezone(timedelta(hours=8))
 
 
-def clock_in(force_type: dict[str, str] = None) -> dict[str, str]:
+def clock_in(force_type: dict[str, str] = None, description: str = "") -> dict[str, str]:
     logging.info("执行签到打卡")
 
     # current_time = datetime.now()
@@ -60,7 +60,7 @@ def clock_in(force_type: dict[str, str] = None) -> dict[str, str]:
         # "lastDetailAddress": last_checkin_info.get("address"),
         "lastDetailAddress": checkin_list[0].get("address") if checkin_list else None,
         "attachments": None,
-        "description": "",
+        "description": description,
     }
 
     success = api_client.submit_clock_in(checkin_info)

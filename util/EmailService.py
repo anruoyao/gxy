@@ -3,6 +3,7 @@ import smtplib
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from email.header import Header
+from email.utils import formataddr
 # from datetime import datetime
 from datetime import datetime, timezone, timedelta
 
@@ -49,7 +50,7 @@ def send_email_notification(title: str, content: str) -> bool:
 
     try:
         msg = MIMEMultipart("alternative")
-        msg["From"] = f"{from_name} <{username}>"
+        msg["From"] = formataddr((str(Header(from_name, "utf-8")), username))
         msg["To"] = ", ".join(to_list)
         msg["Subject"] = Header(title, "utf-8")
 

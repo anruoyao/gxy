@@ -5,6 +5,7 @@ import traceback
 from datetime import datetime, timezone, timedelta
 
 from manager.ConfigManager import ConfigManager
+from manager.PlanInfoManager import PlanInfoManager
 from step.clockIn import clock_in
 from step.fetchPlan import fetch_plan
 from step.login import login
@@ -51,12 +52,19 @@ logging.basicConfig(
 )
 
 
+def wait_for_exit():
+    """仅在交互式终端等待回车；cron/CI 等非交互环境直接退出"""
+    if sys.stdin and sys.stdin.isatty():
+        input("按回车键退出...")
+
+
 def execute_tasks_for_user(user_index: int) -> bool:
     """为单个用户执行打卡任务"""
     try:
-        # 设置当前用户索引
+        # 设置当前用户索引（配置、登录信息、打卡计划均按账号隔离）
         ConfigManager.set_current_user(user_index)
         UserInfoManager.set_current_user(user_index)
+        PlanInfoManager.set_current_user(user_index)
         
         phone = ConfigManager.get("user", "phone", default="未知")
         phone_masked = desensitize_phone(phone)
@@ -111,7 +119,7 @@ def execute_tasks():
         user_count = ConfigManager.get_user_count()
         if user_count == 0:
             logging.error("未找到任何用户配置")
-            input("按回车键退出...")
+            wait_for_exit()
             return
         
         logging.info(f"共检测到 {user_count} 个用户配置")
@@ -134,12 +142,12 @@ def execute_tasks():
             content=f"打卡任务执行完毕\n\n成功: {success_count}/{user_count}\n时间: {datetime.now(CST).strftime('%Y-%m-%d %H:%M:%S')}"
         )
         
-        input("按回车键退出...")
+        wait_for_exit()
 
     except Exception as e:
         logging.error("执行打卡任务时发生异常")
         logging.error(traceback.format_exc())
-        input("按回车键退出...")
+        wait_for_exit()
 
 
 if __name__ == '__main__':
