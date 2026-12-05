@@ -90,21 +90,22 @@ def clock_in(force_type: dict[str, str] = None, description: str = "") -> dict[s
     location = ConfigManager.get('clockIn', 'location', 'address')
 
     if success.get("result"):
-        if success.get("message"):
-            logger.info(success.get("message"))
-            result = {"title": "工学云签到任务通知", "content": success.get("message")}
+        api_message = success.get("message") or ""
+        if api_message:
+            logger.info(api_message)
+            result = {"title": "工学云签到任务通知", "content": api_message}
         else:
             logger.info("打卡成功")
             phone_masked = desensitize_phone(phone)
             content = f"签到账号：{phone_masked}\n签到地点：{location}"
             result = {"title": "工学云签到成功通知", "content": content}
-        # 发送邮件通知
+        # 发送邮件通知（说明仅使用接口返回信息，避免与邮件字段重复）
         send_clockin_notification(
             phone=phone,
             location=location,
             checkin_type=display_type,
             success=True,
-            message=result.get("content", "")
+            message=api_message
         )
     else:
         # logger.warning(f"打卡失败：{success.get("message")}")
