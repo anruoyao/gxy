@@ -463,6 +463,7 @@ class ApiService:
         }
 
         data.update(ConfigManager.get("clockIn", "location"))
+        original_data = data.copy()
 
         headers = self._get_authenticated_headers(sign_data)
 
@@ -488,7 +489,12 @@ class ApiService:
             #     return {"result": True, "data": rsp}
             # else:
             #     return {"result": False, "data": rsp, "message": rsp.get("msg", "打卡失败")}
-            return self._check_clock_in_response(rsp)
+            result = self._check_clock_in_response(rsp)
+            if str(rsp.get("msg")) == "304":
+                return self._apply_face_fallback(
+                    result, url, headers, original_data, checkin_info
+                )
+            return result
         
         # 原代码（点选验证码绕过安全验证）：
         # elif responses.get("msg") == "304":
@@ -501,7 +507,12 @@ class ApiService:
         #     return self._check_clock_in_response(rsp)
         
         elif responses.get("msg") == "304":
-            return self._handle_verification(url, headers, data, original_response=responses)
+            verification_result = self._handle_verification(
+                url, headers, data, original_response=responses
+            )
+            return self._apply_face_fallback(
+                verification_result, url, headers, original_data, checkin_info
+            )
 
         elif responses.get("msg") == "303":
             # 活体检测无法用验证码绕过，直接返回验证状态，由上层发送告警
@@ -533,75 +544,116 @@ class ApiService:
                 "verification_type": "304",
             }
 
-    def _try_bypass_face_recognition(self, url: str, headers: Dict[str, str], 
-                                      original_data: Dict[str, Any], 
-                                      checkin_info: Dict[str, Any]) -> Optional[dict]:
+    def _apply_face_fallback(self, verification_result: dict, url: str,
+                             headers: Dict[str, str], original_data: Dict[str, Any],
+                             checkin_info: Dict[str, Any]) -> dict:
+        """现有验证流程失败后，执行一次 304 兜底；失败时保留告警标记"""
+        if verification_result.get("result"):
+            return verification_result
+
+        fallback_result = self._try_bypass_face_recognition(
+            url, headers, original_data, checkin_info
+        )
+        if fallback_result and fallback_result.get("result"):
+            logger.info("人脸认证兜底通过，按打卡成功处理")
+            return fallback_result
+
+        if not verification_result.get("verification_required"):
+            verification_result = {
+                **verification_result,
+                "verification_required": True,
+                "verification_type": "304",
+                "message": verification_result.get("message")
+                or "打卡失败(304)：需要支付宝人脸认证",
+            }
+        logger.info("人脸认证兜底未通过，标记失败并通知")
+        return verification_result
+
+    @staticmethod
+    def _build_bypass_device():
+        """构造绕过用的设备信息，返回 (请求体 device, 签名用 device)"""
+        device = ConfigManager.get("device")
+        if isinstance(device, dict):
+            modified = dict(device)
+            modified["isPhysicalDevice"] = False
+            return modified, json.dumps(modified, ensure_ascii=False)
+
+        device_str = str(device or "")
+        modified = re.sub(
+            r"(isPhysicalDevice\s*:\s*)true",
+            r"\1false",
+            device_str,
+            flags=re.IGNORECASE,
+        )
+        if modified == device_str and device_str:
+            stripped = device_str.rstrip()
+            if stripped.endswith("}"):
+                inner = stripped[:-1].rstrip()
+                if inner and not inner.endswith(","):
+                    inner += ", "
+                modified = f"{inner}isPhysicalDevice: false}}"
+        return modified, modified
+
+    def _try_bypass_face_recognition(self, url: str, headers: Dict[str, str],
+                                     original_data: Dict[str, Any],
+                                     checkin_info: Dict[str, Any]) -> Optional[dict]:
         """
-        尝试绕过msg 304 支付宝认证
-        
+        304 人脸认证的兜底尝试，仅在现有流程失败后调用一次。
+
         策略：
-        1. 修改设备参数（将 isPhysicalDevice 改为 false）
-        2. 尝试使用旧版本API（v5）
-        
-        Args:
-            url: 原始请求URL
-            headers: 原始请求头
-            original_data: 原始请求数据
-            checkin_info: 打卡信息
-            
+        1. 将设备标记为非物理设备（isPhysicalDevice=false），重新签名后提交；
+        2. 使用旧版 v5 接口再试一次。
+
         Returns:
-            dict: 如果绕过成功返回成功结果，否则返回None
+            dict | None: 成功时返回打卡结果，失败返回 None。
         """
-        logger.info("开始尝试绕过人脸认证...")
-        
+        logger.info("开始尝试人脸认证兜底...")
+
         # 策略1：修改设备参数，将 isPhysicalDevice 改为 false
-        logger.info("策略1：修改设备参数 (isPhysicalDevice=false)")
+        logger.info("兜底策略1：修改设备参数 (isPhysicalDevice=false)")
         try:
-            modified_device = ConfigManager.get("device").copy() if isinstance(ConfigManager.get("device"), dict) else {}
-            modified_device["isPhysicalDevice"] = False
-            
+            device_for_body, device_for_sign = self._build_bypass_device()
             bypass_data = original_data.copy()
-            bypass_data["device"] = modified_device
+            bypass_data["device"] = device_for_body
             bypass_data["faceVerified"] = False
             bypass_data["needFaceVerify"] = False
-            
-            # 重新生成签名（因为device改变了）
+
             if UserInfoManager.get("userType") != "teacher":
                 sign_data = [
-                    json.dumps(modified_device, ensure_ascii=False),
-                    checkin_info.get("type"),
-                    PlanInfoManager.get_plan_id(),
-                    UserInfoManager.get_userid(),
-                    ConfigManager.get("clockIn", "location", "address")
+                    device_for_sign,
+                    str(checkin_info.get("type") or ""),
+                    str(PlanInfoManager.get_plan_id() or ""),
+                    str(UserInfoManager.get_userid() or ""),
+                    str(ConfigManager.get("clockIn", "location", "address") or ""),
                 ]
                 bypass_headers = self._get_authenticated_headers(sign_data)
             else:
                 bypass_headers = headers.copy()
-            
+
             rsp1 = self._post_request(url, bypass_headers, bypass_data)
-            logger.info(f"策略1响应: code={rsp1.get('code')}, msg={rsp1.get('msg')}")
-            
-            if rsp1.get("msg") == "success" or (rsp1.get("code") == 200 and rsp1.get("data")):
-                logger.info("策略1绕过成功！")
-                return self._check_clock_in_response(rsp1)
+            logger.info(f"兜底策略1响应: code={rsp1.get('code')}, msg={rsp1.get('msg')}")
+            result1 = self._check_clock_in_response(rsp1)
+            if result1.get("result"):
+                logger.info("人脸认证兜底策略1成功")
+                return result1
         except Exception as e:
-            logger.warning(f"策略1失败: {e}")
-        
-        # 策略2：尝试使用旧版本API（v5）
-        logger.info("策略2：尝试使用旧版本API (v5)")
+            logger.warning(f"人脸认证兜底策略1失败: {e}")
+
+        # 策略2：尝试使用旧版本 API（v5）
+        logger.info("兜底策略2：尝试旧版接口 (v5/save)")
         try:
             old_url = "attendence/clock/v5/save"
-            
-            # 使用原始数据，但修改URL
             rsp2 = self._post_request(old_url, headers, original_data)
-            logger.info(f"策略2响应: code={rsp2.get('code')}, msg={rsp2.get('msg')}")
-            
-            if rsp2.get("msg") == "success" or (rsp2.get("code") == 200 and rsp2.get("data")):
-                logger.info("策略2绕过成功！")
-                return self._check_clock_in_response(rsp2)
+            logger.info(f"兜底策略2响应: code={rsp2.get('code')}, msg={rsp2.get('msg')}")
+            result2 = self._check_clock_in_response(rsp2)
+            if result2.get("result"):
+                logger.info("人脸认证兜底策略2成功")
+                return result2
         except Exception as e:
-            logger.warning(f"策略2失败: {e}")
-        
+            logger.warning(f"人脸认证兜底策略2失败: {e}")
+
+        logger.info("人脸认证兜底未通过")
+        return None
 
     def _check_clock_in_response(self, rsp: Dict[str, Any]) -> dict:
         """检查打卡接口返回结果，根据 msg 和 data 判断是否真正成功
