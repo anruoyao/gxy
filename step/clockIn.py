@@ -5,7 +5,7 @@ from datetime import datetime, timezone, timedelta
 from manager.ConfigManager import ConfigManager
 from manager.UserInfoManager import UserInfoManager
 from util.ApiService import ApiService
-from util.EmailService import send_clockin_notification
+from util.EmailService import send_clockin_notification, send_verification_alert
 from util.HelperFunctions import get_checkin_type, desensitize_name, desensitize_phone
 
 logger = logging.getLogger(__name__)
@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 CST = timezone(timedelta(hours=8))
 
 
-def clock_in(force_type: dict[str, str] = None, description: str = "") -> dict[str, str]:
+def clock_in(force_type: dict[str, str] = None, description: str = "") -> dict:
     logging.info("执行签到打卡")
 
     # current_time = datetime.now()
@@ -49,9 +49,19 @@ def clock_in(force_type: dict[str, str] = None, description: str = "") -> dict[s
             if record_time.date() == current_time.date():
                 log = f"今日[{display_type}]卡已打，无需重复打卡"
                 logger.info(log)
-                return {"title": "工学云签到任务通知", "content": log}
+                return {
+                    "title": "工学云签到任务通知",
+                    "content": log,
+                    "success": True,
+                    "skipped": True,
+                    "verification_required": False,
+                    "message": log,
+                    "type": checkin_type,
+                    "display": display_type,
+                }
 
-    user_name = desensitize_name(UserInfoManager.get("nikeName"))
+    raw_name = UserInfoManager.get("nikeName") or ""
+    user_name = desensitize_name(raw_name) if raw_name else "未知"
     logger.info(f"用户 {user_name} 开始 {display_type} 打卡")
 
     # 设置打卡信息
@@ -90,8 +100,8 @@ def clock_in(force_type: dict[str, str] = None, description: str = "") -> dict[s
     location = ConfigManager.get('clockIn', 'location', 'address')
 
     if success.get("result"):
-        api_message = success.get("message") or ""
-        if api_message:
+        api_message = success.get("message") or "打卡成功"
+        if success.get("message"):
             logger.info(api_message)
             result = {"title": "工学云签到任务通知", "content": api_message}
         else:
@@ -105,20 +115,48 @@ def clock_in(force_type: dict[str, str] = None, description: str = "") -> dict[s
             location=location,
             checkin_type=display_type,
             success=True,
-            message=api_message
+            message=success.get("message", "")
         )
+        result.update({
+            "success": True,
+            "skipped": False,
+            "verification_required": False,
+            "message": api_message,
+            "type": checkin_type,
+            "display": display_type,
+        })
     else:
-        # logger.warning(f"打卡失败：{success.get("message")}")
-        logger.warning(f"打卡失败：{success.get('message')}")
-        result = {"title": "fail", "content": success.get('message')}
-        # 发送邮件通知
-        send_clockin_notification(
-            phone=phone,
-            location=location,
-            checkin_type=display_type,
-            success=False,
-            message=success.get('message', '')
-        )
+        message = success.get("message") or "打卡失败"
+        verification_required = bool(success.get("verification_required"))
+        logger.warning(f"打卡失败：{message}")
+        result = {
+            "title": "fail",
+            "content": message,
+            "success": False,
+            "skipped": False,
+            "verification_required": verification_required,
+            "message": message,
+            "type": checkin_type,
+            "display": display_type,
+        }
+        if verification_required:
+            # 303/304 等需要人工验证：发送人脸验证告警邮件
+            send_verification_alert(
+                phone=phone,
+                checkin_type=display_type,
+                message=message,
+                response_data=success.get("data"),
+                location=location,
+            )
+        else:
+            # 普通失败：发送打卡失败通知
+            send_clockin_notification(
+                phone=phone,
+                location=location,
+                checkin_type=display_type,
+                success=False,
+                message=message
+            )
     return result
 
 

@@ -501,23 +501,37 @@ class ApiService:
         #     return self._check_clock_in_response(rsp)
         
         elif responses.get("msg") == "304":
-            return self._handle_verification(url, headers, data)
-        
+            return self._handle_verification(url, headers, data, original_response=responses)
+
+        elif responses.get("msg") == "303":
+            # 活体检测无法用验证码绕过，直接返回验证状态，由上层发送告警
+            return self._check_clock_in_response(responses)
+
         else:
             logger.info(f"打卡接口返回完整响应: code={responses.get('code')}, msg={responses.get('msg')}, data={responses.get('data')}")
             return self._check_clock_in_response(responses)
 
-    def _handle_verification(self, url, headers, data):
-        """处理验证流程"""
-        _r = self.solve_click_word_captcha()
-        _m = {
-            "appUuid": _r["clientUid"],
-            "captcha": _r["captcha"]
-        }
-        data.update(_m)
-        rsp = self._post_request(url, headers, data)
-        logger.info(f"验证处理后结果: code={rsp.get('code')}, msg={rsp.get('msg')}")
-        return self._check_clock_in_response(rsp)
+    def _handle_verification(self, url, headers, data, original_response=None):
+        """处理验证流程；验证码绕过失败时返回人脸/活体验证状态"""
+        try:
+            _r = self.solve_click_word_captcha()
+            _m = {
+                "appUuid": _r["clientUid"],
+                "captcha": _r["captcha"]
+            }
+            data.update(_m)
+            rsp = self._post_request(url, headers, data)
+            logger.info(f"验证处理后结果: code={rsp.get('code')}, msg={rsp.get('msg')}")
+            return self._check_clock_in_response(rsp)
+        except Exception as e:
+            logger.warning(f"打卡验证码绕过失败，需要人工完成验证: {e}")
+            return {
+                "result": False,
+                "data": original_response or {"msg": "304", "error": str(e)},
+                "message": f"打卡失败(304)：验证码绕过失败，需要支付宝人脸认证：{e}",
+                "verification_required": True,
+                "verification_type": "304",
+            }
 
     def _try_bypass_face_recognition(self, url: str, headers: Dict[str, str], 
                                       original_data: Dict[str, Any], 
@@ -595,7 +609,8 @@ class ApiService:
         常见 msg 值：
         - "success": 打卡成功
         - "302": 触发行为验证码（已在 submit_clock_in 中处理）
-        - "304": 需要人脸认证，脚本无法处理
+        - "303": 触发活体检测
+        - "304": 需要人脸认证
         - 其他非空值: 可能为各种错误
 
         Args:
@@ -603,10 +618,25 @@ class ApiService:
 
         Returns:
             dict: {"result": bool, "data": ..., "message": ...}
+                  verification_required=True 表示需要人工完成验证
         """
         code = rsp.get("code")
-        msg = rsp.get("msg")
+        msg = str(rsp.get("msg")) if rsp.get("msg") is not None else ""
         data = rsp.get("data")
+
+        verification_messages = {
+            "302": "需要图形验证码，自动验证未通过",
+            "303": "需要活体检测，脚本无法自动完成",
+            "304": "需要支付宝人脸认证，脚本无法自动完成",
+        }
+        if msg in verification_messages:
+            return {
+                "result": False,
+                "data": rsp,
+                "message": f"打卡失败({msg})：{verification_messages[msg]}",
+                "verification_required": True,
+                "verification_type": msg,
+            }
 
         # code 必须为 200
         if code != 200 and code != 6111:
@@ -616,15 +646,14 @@ class ApiService:
         if msg == "success":
             return {"result": True, "data": rsp}
 
-        # msg=304: 需要人脸认证，脚本无法处理，需在手机上手动打卡
-        if msg == "304":
-            logger.warning("打卡接口返回 msg=304，需要认证，正在尝试")
-            return {"result": False, "data": rsp, "message": "打卡失败(304)：需要认证，正在尝试完成打卡"}
-
         # data 为空视为失败
         if data is None:
             logger.warning(f"打卡接口返回 data 为空，msg={msg}")
-            return {"result": False, "data": rsp, "message": f"打卡失败：服务器未返回打卡数据(msg={msg})"}
+            return {
+                "result": False,
+                "data": rsp,
+                "message": f"打卡失败：服务器未返回打卡数据(msg={msg})",
+            }
 
         # 其他情况：有 data 则视为成功
         return {"result": True, "data": rsp}

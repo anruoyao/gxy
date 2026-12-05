@@ -10,8 +10,8 @@ from step.clockIn import clock_in
 from step.fetchPlan import fetch_plan
 from step.login import login
 from manager.UserInfoManager import UserInfoManager
-from util.EmailService import send_email_notification
-from util.HelperFunctions import get_checkin_types, desensitize_phone
+from util.EmailService import send_admin_summary
+from util.HelperFunctions import get_checkin_types, desensitize_phone, desensitize_name
 
 # ======================
 # 中国标准时间 (UTC+8)
@@ -58,8 +58,28 @@ def wait_for_exit():
         input("按回车键退出...")
 
 
-def execute_tasks_for_user(user_index: int) -> bool:
-    """为单个用户执行打卡任务"""
+def execute_tasks_for_user(user_index: int, results: list | None = None) -> bool:
+    """为单个用户执行打卡任务；results 用于收集汇总信息"""
+    phone = ""
+    phone_masked = "未知"
+    name_masked = "—"
+    school = "—"
+    checkin_results = []
+
+    def record(success: bool, reason: str, checkins: list | None = None):
+        """记录单个账号的执行结果，供管理员汇总邮件使用"""
+        if results is None:
+            return
+        results.append({
+            "index": user_index,
+            "phone": phone_masked,
+            "name": name_masked,
+            "school": school,
+            "success": success,
+            "reason": reason,
+            "checkins": checkins or [],
+        })
+
     try:
         # 设置当前用户索引（配置、登录信息、打卡计划均按账号隔离）
         ConfigManager.set_current_user(user_index)
@@ -76,12 +96,21 @@ def execute_tasks_for_user(user_index: int) -> bool:
         if not isLogin:
             # logging.warning(f"用户 {phone} 登录失败")
             logging.warning(f"用户 {phone_masked} 登录失败")
+            record(False, "登录失败")
             return False
+
+        # 登录成功后补充姓名和学校信息
+        name = UserInfoManager.get("nikeName") or ""
+        if name:
+            name_masked = desensitize_name(name)
+        org = UserInfoManager.get("orgJson", default={}) or {}
+        school = org.get("schoolName") or "—"
 
         logging.info(f"用户类型：{UserInfoManager.get('roleKey')}")
         if UserInfoManager.get("userType") != "student":
             # logging.error(f"用户 {phone} 不是学生，跳过打卡")
             logging.error(f"用户 {phone_masked} 不是学生，跳过打卡")
+            record(False, f"非学生账号（roleKey={UserInfoManager.get('roleKey') or '未知'}）")
             return False
 
         # 获取打卡信息
@@ -89,17 +118,44 @@ def execute_tasks_for_user(user_index: int) -> bool:
         if not hasPlan:
             # logging.warning(f"用户 {phone} 未获取到打卡信息")
             logging.warning(f"用户 {phone_masked} 未获取到打卡信息")
+            record(False, "未获取到实习计划")
             return False
 
         # 根据模式执行打卡（支持 twice_daily 一天两次打卡）
         checkin_types = get_checkin_types()
         logging.info(f"打卡模式：{ConfigManager.get('clockIn', 'mode', default='single')}，共 {len(checkin_types)} 次打卡")
+
         for checkin in checkin_types:
             result = clock_in(force_type=checkin)
             logging.info(result)
+            checkin_results.append({
+                "type": checkin.get("type"),
+                "display": checkin.get("display"),
+                "success": bool(result.get("success")),
+                "skipped": bool(result.get("skipped")),
+                "verification_required": bool(result.get("verification_required")),
+                "message": result.get("message") or result.get("content") or "",
+            })
+
+        if not checkin_results:
+            logging.warning(f"用户 {phone_masked} 没有可执行的打卡任务")
+            record(False, "没有可执行的打卡任务")
+            return False
+
+        failed = [item for item in checkin_results if not item["success"]]
+        if failed:
+            reasons = "；".join(
+                f"{item.get('display') or item.get('type')}："
+                f"{'需要人脸验证' if item.get('verification_required') else (item.get('message') or '失败')}"
+                for item in failed
+            )
+            logging.warning(f"用户 {phone_masked} 打卡失败：{reasons}")
+            record(False, reasons, checkin_results)
+            return False
 
         # logging.info(f"用户 {phone} 打卡任务完成")
         logging.info(f"用户 {phone_masked} 打卡任务完成")
+        record(True, "全部打卡成功", checkin_results)
         return True
 
     except Exception as e:
@@ -108,10 +164,22 @@ def execute_tasks_for_user(user_index: int) -> bool:
         # logging.error(f"用户 {phone} 执行打卡任务时发生异常")
         logging.error(f"用户 {phone_masked} 执行打卡任务时发生异常")
         logging.error(traceback.format_exc())
+        record(False, f"执行异常：{e}", checkin_results)
         return False
 
 
+def _send_admin_summary_safely(results: list, total: int, success_count: int):
+    """发送管理员汇总邮件，失败时只记录日志，不影响主流程"""
+    try:
+        send_admin_summary(results, total=total, success_count=success_count)
+    except Exception as e:
+        logging.error(f"发送管理员汇总邮件失败: {e}")
+
+
 def execute_tasks():
+    results = []
+    user_count = 0
+    success_count = 0
     try:
         logging.info("开始执行打卡任务")
         
@@ -125,28 +193,22 @@ def execute_tasks():
         logging.info(f"共检测到 {user_count} 个用户配置")
         
         # 遍历所有用户执行打卡
-        success_count = 0
         for i in range(user_count):
-            if execute_tasks_for_user(i):
+            if execute_tasks_for_user(i, results=results):
                 success_count += 1
         
         logging.info(f"========== 所有用户处理完成: {success_count}/{user_count} 个用户成功 ==========")
         
-        # 发送汇总邮件通知
-        # send_email_notification(
-        #     title="工学云打卡任务汇总",
-        #     content=f"打卡任务执行完毕\n\n成功: {success_count}/{user_count}\n时间: {datetime.now(CST).strftime('%Y-%m-%d %H:%M:%S')}"
-        # )
-        send_email_notification(
-            title="工学云打卡任务汇总",
-            content=f"打卡任务执行完毕\n\n成功: {success_count}/{user_count}\n时间: {datetime.now(CST).strftime('%Y-%m-%d %H:%M:%S')}"
-        )
+        # 全部账号处理完成后，给管理员发送成功/失败汇总邮件
+        _send_admin_summary_safely(results, user_count, success_count)
         
         wait_for_exit()
 
     except Exception as e:
         logging.error("执行打卡任务时发生异常")
         logging.error(traceback.format_exc())
+        if user_count:
+            _send_admin_summary_safely(results, user_count, success_count)
         wait_for_exit()
 
 
