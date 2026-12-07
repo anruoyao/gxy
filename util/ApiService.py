@@ -34,6 +34,17 @@ class ApiService:
     def __init__(self):
 
         self.max_retries = 5  # 控制重新尝试的次数
+        self._last_proxy = None
+
+    def _get_proxies(self) -> Optional[Dict[str, str]]:
+        """读取当前账号的代理配置，供 requests 使用"""
+        proxy = ConfigManager.get("proxy")
+        if not proxy:
+            return None
+        if proxy != self._last_proxy:
+            logger.info(f"使用代理: {proxy}")
+            self._last_proxy = proxy
+        return {"http": proxy, "https": proxy}
 
     def _post_request(
             self,
@@ -63,6 +74,7 @@ class ApiService:
             response = requests.post(f"{BASE_URL}{url}",
                                      headers=headers,
                                      json=data,
+                                     proxies=self._get_proxies(),
                                      timeout=10)
             response.raise_for_status()
             rsp = response.json()

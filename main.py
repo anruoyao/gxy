@@ -10,6 +10,7 @@ from step.clockIn import clock_in
 from step.fetchPlan import fetch_plan
 from step.login import login
 from manager.UserInfoManager import UserInfoManager
+from util.CheckinScheduler import wait_until
 from util.EmailService import send_admin_summary
 from util.HelperFunctions import get_checkin_types, desensitize_phone, desensitize_name
 
@@ -176,40 +177,52 @@ def _send_admin_summary_safely(results: list, total: int, success_count: int):
         logging.error(f"发送管理员汇总邮件失败: {e}")
 
 
-def execute_tasks():
+def execute_all_users(
+    schedule: list[tuple[int, datetime | None]] | None = None,
+) -> tuple[int, int]:
+    """
+    执行所有账号的打卡任务。
+
+    Args:
+        schedule: 分散打卡计划 [(账号索引, 目标时间)]；为空时按账号顺序立即执行。
+
+    Returns:
+        tuple[int, int]: (成功账号数, 账号总数)
+    """
     results = []
-    user_count = 0
+    user_count = ConfigManager.get_user_count()
+    if user_count == 0:
+        logging.error("未找到任何用户配置")
+        return 0, 0
+
+    logging.info(f"共检测到 {user_count} 个用户配置")
+
+    if schedule is None:
+        schedule = [(i, None) for i in range(user_count)]
+
     success_count = 0
     try:
-        logging.info("开始执行打卡任务")
-        
-        # 获取用户数量
-        user_count = ConfigManager.get_user_count()
-        if user_count == 0:
-            logging.error("未找到任何用户配置")
-            wait_for_exit()
-            return
-        
-        logging.info(f"共检测到 {user_count} 个用户配置")
-        
-        # 遍历所有用户执行打卡
-        for i in range(user_count):
-            if execute_tasks_for_user(i, results=results):
+        for user_index, target in schedule:
+            if target is not None:
+                wait_until(target, label=f"账号 {user_index + 1} ")
+            if execute_tasks_for_user(user_index, results=results):
                 success_count += 1
-        
+    finally:
         logging.info(f"========== 所有用户处理完成: {success_count}/{user_count} 个用户成功 ==========")
-        
         # 全部账号处理完成后，给管理员发送成功/失败汇总邮件
         _send_admin_summary_safely(results, user_count, success_count)
-        
-        wait_for_exit()
 
-    except Exception as e:
+    return success_count, user_count
+
+
+def execute_tasks():
+    try:
+        logging.info("开始执行打卡任务")
+        execute_all_users()
+    except Exception:
         logging.error("执行打卡任务时发生异常")
         logging.error(traceback.format_exc())
-        if user_count:
-            _send_admin_summary_safely(results, user_count, success_count)
-        wait_for_exit()
+    wait_for_exit()
 
 
 if __name__ == '__main__':
