@@ -403,13 +403,22 @@ class ApiService:
         response.raise_for_status()
         return response.json()
 
+    def _post_alipay_json(self, url: str, data: Dict[str, Any], timeout: int = 20) -> Dict[str, Any]:
+        """支付宝接口调用；token 失效时重新登录并重试一次"""
+        response = self._post_json(url, data, timeout)
+        if str(response.get("msg")) == "token失效":
+            logger.warning("支付宝接口 token 失效，尝试重新登录")
+            if self.login():
+                response = self._post_json(url, data, timeout)
+        return response
+
     def create_alipay_register(self) -> Dict[str, Any]:
         """创建支付宝安心卡刷脸预授权，返回 outRegisterNo / registerUrl"""
-        return self._post_json("usercenter/alipay/v1/createAxdjk", {})
+        return self._post_alipay_json("usercenter/alipay/v1/createAxdjk", {})
 
     def query_alipay_register(self, out_register_no: str) -> Dict[str, Any]:
         """查询支付宝安心卡刷脸是否完成；未完成返回 code=500"""
-        return self._post_json(
+        return self._post_alipay_json(
             "usercenter/alipay/v1/queryAxdj",
             {"outRegisterNo": out_register_no},
         )

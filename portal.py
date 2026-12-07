@@ -312,6 +312,9 @@ def create_app(*, secret=None, origin=None, config_path=None, store=None, provid
         if not store.limit(f"face:{key}:{task_id}:start", 8, 60):
             abort(429)
         result = run_portal_face("start", task_id, account[4])
+        if not result.get("ok"):
+            app.logger.warning("生成刷脸链接失败: reason=%s message=%s",
+                               result.get("reason"), str(result.get("message") or "")[:200])
         notice = "face_ready" if result.get("ok") else "unavailable"
         return redirect(url_for("index", notice=notice), code=303)
 
@@ -332,6 +335,9 @@ def create_app(*, secret=None, origin=None, config_path=None, store=None, provid
         if not store.limit(f"face:{key}:{task_id}:complete", 8, 60):
             abort(429)
         result = run_portal_face("submit", task_id, account[4])
+        if not result.get("ok"):
+            app.logger.warning("刷脸补卡失败: reason=%s message=%s",
+                               result.get("reason"), str(result.get("message") or "")[:200])
         if result.get("ok"):
             notice = "confirmed"
         elif result.get("reason") == "not_verified":

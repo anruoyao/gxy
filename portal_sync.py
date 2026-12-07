@@ -1,10 +1,13 @@
 """Publish actual scheduler results without exposing account credentials."""
 
 import json
+import logging
 import os
 from datetime import datetime
 
 from portal_store import CST, PortalStore, account_key, normalize_phone
+
+logger = logging.getLogger(__name__)
 
 
 def observe(phone, plan, checkin, result, day=None, *, portal_meta=None, user_index=None):
@@ -20,6 +23,10 @@ def observe(phone, plan, checkin, result, day=None, *, portal_meta=None, user_in
         status = "reported"
     meta = portal_meta or {}
     request_data = meta.get("request_data")
+    logger.info(
+        "门户状态同步: status=%s attendance_id=%s request_data=%s",
+        status, bool(meta.get("attendance_id")), bool(request_data),
+    )
     PortalStore(path).record_attempt(
         account_key(secret, phone),
         day or datetime.now(CST).date().isoformat(),
