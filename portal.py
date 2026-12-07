@@ -152,7 +152,7 @@ def create_app(*, secret=None, origin=None, config_path=None, store=None, provid
                     "verified": "平台已确认人脸验证通过，但尚未查到签到记录。请在工学云 App 中完成签到后返回核对。",
                     "missing": "平台暂未查到本次签到记录。",
                     "expired": "请先开始识别；如果原链接已过期，请重新生成。",
-                    "face_ready": "已生成支付宝验证链接，请用本人支付宝完成异地刷脸，然后点击“我已刷脸，服务器打卡”。",
+                    "face_ready": "已生成支付宝验证链接，请用本人支付宝完成异地刷脸，然后点击“完成认证”。",
                     "confirmed": "服务器已完成本次打卡。",
                     "face_failed": "服务器补卡失败，请稍后重试或联系管理员。",
                     "not_verified": "平台尚未确认刷脸完成，请完成后再点一次。"}

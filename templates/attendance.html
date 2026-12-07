@@ -97,7 +97,7 @@
                 <div class="modal" id="face-modal-{{ row['id'] }}" hidden role="dialog" aria-modal="true" aria-labelledby="face-modal-title-{{ row['id'] }}">
                   <div class="modal-card">
                     <h2 id="face-modal-title-{{ row['id'] }}">开始人脸认证</h2>
-                    <p>请使用本人支付宝完成刷脸。认证完成后 <b class="danger">不要打开工学云</b>，请返回此页面点击“我已刷脸，服务器打卡”。</p>
+                    <p>请使用本人支付宝完成刷脸。认证完成后 <b class="danger">不要打开工学云</b>，请返回此页面点击“完成认证”。</p>
                     <div class="actions">
                       <button type="button" class="secondary" data-face-close>取消</button>
                       <button type="submit" form="face-start-form-{{ row['id'] }}">我已了解，开始认证</button>
@@ -109,7 +109,7 @@
                 <div class="actions">
                   <form method="post" action="{{ url_for('face_complete', task_id=row['id']) }}">
                     <input type="hidden" name="csrf" value="{{ csrf }}">
-                    <button type="submit">我已刷脸，服务器打卡</button>
+                    <button type="submit">完成认证</button>
                   </form>
                 </div>
               {% endif %}

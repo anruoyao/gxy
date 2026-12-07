@@ -65,7 +65,7 @@ def notify_face_required(phone, checkin_type, display=None, message=""):
         "请打开下面的网页链接（24 小时内有效）：\n"
         f"{link}\n\n"
         "进入网页后点击“开始识别”，用本人支付宝完成刷脸。\n"
-        "认证完成后不要打开工学云，请返回网页点击“我已刷脸，服务器打卡”。\n"
+        "认证完成后不要打开工学云，请返回网页点击“完成认证”。\n"
     )
     html_body = (
         f"<p>账号：{html.escape(masked_phone)}</p>"
@@ -74,7 +74,7 @@ def notify_face_required(phone, checkin_type, display=None, message=""):
         f'<p><a href="{html.escape(link, quote=True)}">打开打卡网页（24 小时内有效）</a></p>'
         "<p>进入网页后点击“开始识别”，用本人支付宝完成刷脸。</p>"
         '<p><strong style="color:#b91c1c">认证完成后不要打开工学云</strong>，'
-        "请返回网页点击“我已刷脸，服务器打卡”。</p>"
+        "请返回网页点击“完成认证”。</p>"
     )
     try:
         _send_mail(title, text, html_body, to_list=[email], smtp_config=smtp, private=True)
