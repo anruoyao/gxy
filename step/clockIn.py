@@ -145,6 +145,10 @@ def clock_in(force_type: dict[str, str] = None, description: str = "") -> dict:
             if result["verification_type"] == "304":
                 raw = success.get("data") or {}
                 payload = raw.get("data") if isinstance(raw, dict) else None
+                if isinstance(payload, dict):
+                    logger.info("304 响应 data 字段: %s", list(payload.keys()))
+                else:
+                    logger.info("304 响应 data 类型: %s", type(payload).__name__)
                 result["portal_meta"] = {
                     "attendance_id": payload.get("attendanceId") if isinstance(payload, dict) else None,
                     "certify_id": (
