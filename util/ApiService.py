@@ -391,6 +391,63 @@ class ApiService:
         # return rsp.get("data", [{}])[0] if rsp.get("data") else {}
         return rsp.get("data", [])
 
+    def _post_json(self, url: str, data: Dict[str, Any], timeout: int = 20) -> Dict[str, Any]:
+        """发送不需要 sign 的普通 JSON POST，返回原始 JSON（用于支付宝安心卡接口）"""
+        response = requests.post(
+            f"{BASE_URL}{url}",
+            headers=self._get_authenticated_headers(),
+            json=data,
+            proxies=self._get_proxies(),
+            timeout=timeout,
+        )
+        response.raise_for_status()
+        return response.json()
+
+    def create_alipay_register(self) -> Dict[str, Any]:
+        """创建支付宝安心卡刷脸预授权，返回 outRegisterNo / registerUrl"""
+        return self._post_json("usercenter/alipay/v1/createAxdjk", {})
+
+    def query_alipay_register(self, out_register_no: str) -> Dict[str, Any]:
+        """查询支付宝安心卡刷脸是否完成；未完成返回 code=500"""
+        return self._post_json(
+            "usercenter/alipay/v1/queryAxdj",
+            {"outRegisterNo": out_register_no},
+        )
+
+    def submit_attendance_replace(
+            self,
+            request_data: Dict[str, Any],
+            attendance_id: Optional[str],
+            out_register_no: str,
+            certify_id: Optional[str] = None,
+    ) -> dict:
+        """刷脸完成后由服务器提交补卡（attendanceReplace/v6/save）"""
+        data = dict(request_data or {})
+        data.update({
+            "attendanceId": attendance_id,
+            "outRegisterNo": out_register_no,
+            "certifyId": certify_id,
+            "attendanceType": "REPLACE",
+            "isReplace": True,
+        })
+
+        sign_data = [
+            data.get("device"),
+            data.get("type"),
+            data.get("planId"),
+            data.get("userId"),
+            data.get("address"),
+        ]
+        headers = self._get_authenticated_headers(sign_data)
+        try:
+            rsp = self._post_request(
+                "attendence/attendanceReplace/v6/save", headers, data
+            )
+        except Exception as e:
+            logger.warning(f"补卡提交失败: {e}")
+            return {"result": False, "message": str(e)}
+        return self._check_clock_in_response(rsp)
+
     def submit_clock_in(self, checkin_info: Dict[str, Any]) -> dict[str, dict[str, Any] | bool] | None:
         """
         提交打卡信息。
@@ -505,7 +562,10 @@ class ApiService:
                     "verification_type": "302",
                 }
 
-        return self._check_clock_in_response(responses)
+        result = self._check_clock_in_response(responses)
+        if result.get("verification_type") == "304":
+            result["request_data"] = data
+        return result
 
     def _check_clock_in_response(self, rsp: Dict[str, Any]) -> dict:
         """检查打卡接口返回结果，根据 msg 和 data 判断是否真正成功

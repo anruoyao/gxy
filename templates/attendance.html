@@ -27,6 +27,7 @@
     .task.needs-face .state { color:var(--amber); } .actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:13px; }
     .actions button { min-height:40px; } .empty { padding:24px 0; border-top:1px solid var(--line); color:var(--muted); }
     .help { font-size:13px; color:var(--muted); margin:12px 0 0; } .logout { border:0; min-height:40px; padding:8px; background:transparent; color:var(--muted); }
+    .qr { display:block; width:220px; height:220px; margin:12px 0; border:1px solid var(--line); border-radius:6px; background:#fff; }
     .refresh { display:inline-flex; margin:0 0 12px; color:var(--green); font-size:14px; font-weight:600; }
     @media (max-width:480px) { main { padding:18px 16px 36px; } header { padding:13px 16px; } .task { grid-template-columns:1fr; gap:10px; } .actions form { flex:1; } .actions button { width:100%; } }
   </style>
@@ -61,7 +62,7 @@
   <main>
     <div class="intro"><strong>{{ account[0][:3] }}****{{ account[0][-4:] }}</strong><span>最近的打卡任务</span></div>
     <a class="refresh" href="{{ url_for('index') }}">刷新打卡状态</a>
-    {% if notice in messages %}<div class="notice {{ 'alert' if notice in ('pending','expired','unavailable') else '' }}" role="status">{{ messages[notice] }}</div>{% endif %}
+    {% if notice in messages %}<div class="notice {{ 'alert' if notice in ('pending','expired','unavailable','face_failed','not_verified') else '' }}" role="status">{{ messages[notice] }}</div>{% endif %}
     {% if rows %}
       {% for row in rows %}
         {% set face = row['status'] == 'face' %}
@@ -71,16 +72,48 @@
             <h2 id="task-{{ row['id'] }}">{{ row['day'] }} · {{ labels[row['kind']] }}</h2>
             <p class="state">{{ status }}</p>
             <p>更新于 {{ row['updated']|datetime_cst }}（北京时间）</p>
-            {% if face %}<p>请由账号本人完成支付宝验证。人脸通过不等于签到成功。</p>{% endif %}
-            {% if row['status'] == 'liveness' or (face and (not provider_enabled or row['day'] != today)) %}<p>请在工学云 App 内完成验证和签到。</p>{% endif %}
             {% set active = face and row['day'] == today %}
-            {% set link = active and row['binding'] == viewer_binding and row['url'] and row['expires'] and row['expires'] > now_ts %}
-            {% if provider_enabled and row['status'] != 'confirmed' %}
-              <div class="actions">
-                {% if link %}<a href="{{ row['url'] }}" rel="noreferrer">打开支付宝验证</a>
-                {% elif active %}<form method="post" action="{{ url_for('task_action', task_id=row['id'], action='start') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">开始识别</button></form>{% endif %}
-                <form method="post" action="{{ url_for('task_action', task_id=row['id'], action='complete') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary" type="submit">{{ '我已通过人脸，核对结果' if active else '核对签到记录' }}</button></form>
-              </div>
+            {% set alipay = active and row['attendance_id'] and row['request_data'] %}
+            {% set link = alipay and row['binding'] == viewer_binding and row['url'] and row['expires'] and row['expires'] > now_ts %}
+            {% set provider_link = active and row['binding'] == viewer_binding and row['url'] and row['expires'] and row['expires'] > now_ts %}
+            {% if alipay %}
+              <p>请用本人支付宝完成异地刷脸，完成后点击下方按钮，由服务器提交打卡。</p>
+              {% if link %}
+                <div class="actions"><a href="{{ row['url'] }}" rel="noreferrer">打开支付宝验证</a></div>
+                <img class="qr" src="{{ url_for('task_qr', task_id=row['id']) }}" alt="支付宝验证二维码" width="220" height="220">
+              {% elif not row['challenge'] %}
+                <div class="actions">
+                  <form method="post" action="{{ url_for('face_start', task_id=row['id']) }}">
+                    <input type="hidden" name="csrf" value="{{ csrf }}">
+                    <button type="submit">开始识别</button>
+                  </form>
+                </div>
+              {% else %}
+                <div class="actions">
+                  <form method="post" action="{{ url_for('face_start', task_id=row['id']) }}">
+                    <input type="hidden" name="csrf" value="{{ csrf }}">
+                    <button class="secondary" type="submit">重新生成验证链接</button>
+                  </form>
+                </div>
+              {% endif %}
+              {% if row['challenge'] %}
+                <div class="actions">
+                  <form method="post" action="{{ url_for('face_complete', task_id=row['id']) }}">
+                    <input type="hidden" name="csrf" value="{{ csrf }}">
+                    <button type="submit">我已刷脸，服务器打卡</button>
+                  </form>
+                </div>
+              {% endif %}
+            {% else %}
+              {% if face %}<p>请由账号本人完成支付宝验证。人脸通过不等于签到成功。</p>{% endif %}
+              {% if row['status'] == 'liveness' or (face and (not provider_enabled or row['day'] != today)) %}<p>请在工学云 App 内完成验证和签到。</p>{% endif %}
+              {% if provider_enabled and row['status'] != 'confirmed' %}
+                <div class="actions">
+                  {% if provider_link %}<a href="{{ row['url'] }}" rel="noreferrer">打开支付宝验证</a>
+                  {% elif active %}<form method="post" action="{{ url_for('task_action', task_id=row['id'], action='start') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button type="submit">开始识别</button></form>{% endif %}
+                  <form method="post" action="{{ url_for('task_action', task_id=row['id'], action='complete') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary" type="submit">{{ '我已通过人脸，核对结果' if active else '核对签到记录' }}</button></form>
+                </div>
+              {% endif %}
             {% endif %}
           </div>
         </section>

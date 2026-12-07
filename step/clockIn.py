@@ -142,6 +142,17 @@ def clock_in(force_type: dict[str, str] = None, description: str = "") -> dict:
         }
         if result["verification_type"] in {"303", "304"}:
             # 303/304 需要本人在官方 App 内完成；不在日志或邮件中泄露验证资料。
+            if result["verification_type"] == "304":
+                raw = success.get("data") or {}
+                payload = raw.get("data") if isinstance(raw, dict) else None
+                result["portal_meta"] = {
+                    "attendance_id": payload.get("attendanceId") if isinstance(payload, dict) else None,
+                    "certify_id": (
+                        payload.get("certifyId") or payload.get("certifyid")
+                        if isinstance(payload, dict) else None
+                    ),
+                    "request_data": success.get("request_data"),
+                }
             send_verification_alert(
                 phone=phone,
                 checkin_type=display_type,

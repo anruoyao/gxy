@@ -41,6 +41,7 @@ class PortalStore:
                     id INTEGER PRIMARY KEY, account TEXT NOT NULL, day TEXT NOT NULL,
                     kind TEXT NOT NULL, plan TEXT NOT NULL, status TEXT NOT NULL,
                     updated INTEGER NOT NULL, challenge TEXT, url TEXT, expires INTEGER, binding TEXT,
+                    attendance_id TEXT, certify_id TEXT, request_data TEXT, account_index INTEGER,
                     UNIQUE(account, day, kind, plan)
                 );
                 CREATE TABLE IF NOT EXISTS login_token (
@@ -51,6 +52,15 @@ class PortalStore:
                     key TEXT PRIMARY KEY, until INTEGER NOT NULL, count INTEGER NOT NULL
                 );
             """)
+            columns = {row[1] for row in db.execute("PRAGMA table_info(attendance)")}
+            for name, ddl in (
+                ("attendance_id", "TEXT"),
+                ("certify_id", "TEXT"),
+                ("request_data", "TEXT"),
+                ("account_index", "INTEGER"),
+            ):
+                if name not in columns:
+                    db.execute(f"ALTER TABLE attendance ADD COLUMN {name} {ddl}")
 
     @contextmanager
     def connection(self, *, write=False):
@@ -86,17 +96,26 @@ class PortalStore:
             db.execute("DELETE FROM login_token WHERE hash=?", (digest(token),))
             return row if row and row['expires'] > time.time() else None
 
-    def record_attempt(self, account, day, kind, plan, status):
+    def record_attempt(self, account, day, kind, plan, status,
+                       attendance_id=None, certify_id=None,
+                       request_data=None, account_index=None):
         if kind not in CST_TYPES:
             return
         with self.connection(write=True) as db:
-            db.execute("""INSERT INTO attendance(account, day, kind, plan, status, updated)
-                          VALUES (?, ?, ?, ?, ?, ?)
+            db.execute("""INSERT INTO attendance(
+                              account, day, kind, plan, status, updated,
+                              attendance_id, certify_id, request_data, account_index)
+                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                           ON CONFLICT(account, day, kind, plan) DO UPDATE SET
                               status=excluded.status, updated=excluded.updated,
-                              challenge=NULL, url=NULL, expires=NULL, binding=NULL
+                              challenge=NULL, url=NULL, expires=NULL, binding=NULL,
+                              attendance_id=excluded.attendance_id,
+                              certify_id=excluded.certify_id,
+                              request_data=excluded.request_data,
+                              account_index=excluded.account_index
                           WHERE attendance.status <> 'confirmed'""",
-                       (account, day, kind, plan, status, int(time.time())))
+                       (account, day, kind, plan, status, int(time.time()),
+                        attendance_id, certify_id, request_data, account_index))
 
     def rows(self, account, task_id=None):
         with self.connection() as db:
@@ -111,6 +130,13 @@ class PortalStore:
                                WHERE id=? AND account=? AND status='face' AND challenge IS ?""",
                               (challenge, url, expires, binding, task['id'], task['account'],
                                task['challenge'])).rowcount == 1
+
+    def set_face_link(self, task, out_register_no, url, expires, binding):
+        with self.connection(write=True) as db:
+            return db.execute("""UPDATE attendance SET challenge=?, url=?, expires=?, binding=?
+                               WHERE id=? AND account=? AND status='face'""",
+                              (out_register_no, url, expires, binding,
+                               task['id'], task['account'])).rowcount == 1
 
     def transition(self, task, status):
         with self.connection(write=True) as db:

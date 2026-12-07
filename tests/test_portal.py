@@ -60,6 +60,26 @@ class StoreTests(unittest.TestCase):
         row, = self.store.rows(self.key)
         self.assertIsNone(row['url'])
 
+    def test_face_task_metadata_and_link_are_stored(self):
+        meta = {
+            'attendance_id': 'attendance-1',
+            'certify_id': 'certify-1',
+            'request_data': {'type': 'START', 'planId': 'plan'},
+        }
+        with patch.dict(os.environ, ATTENDANCE_PORTAL_SECRET=SECRET, ATTENDANCE_PORTAL_DB=str(self.store.path)):
+            observe(PHONE, 'plan', {'type': 'START'}, {'verification_type': '304'},
+                    self.today, portal_meta=meta, user_index=2)
+        row, = self.store.rows(self.key)
+        self.assertEqual(row['attendance_id'], 'attendance-1')
+        self.assertEqual(row['certify_id'], 'certify-1')
+        self.assertEqual(row['account_index'], 2)
+        self.assertIn('"type": "START"', row['request_data'])
+        self.assertTrue(self.store.set_face_link(
+            row, 'out-register-1', 'alipays://platformapi/startapp', 100, 'viewer-binding'))
+        row, = self.store.rows(self.key)
+        self.assertEqual(row['challenge'], 'out-register-1')
+        self.assertEqual(row['binding'], 'viewer-binding')
+
 
 @unittest.skipUnless(create_app, 'Flask is not installed')
 class PortalTests(unittest.TestCase):

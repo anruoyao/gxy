@@ -129,9 +129,18 @@ def execute_tasks_for_user(user_index: int, results: list | None = None) -> bool
         for checkin in checkin_types:
             business_day = datetime.now(CST).date().isoformat()
             result = clock_in(force_type=checkin)
+            portal_meta = result.pop("portal_meta", None)
             try:
                 from portal_sync import observe
-                observe(phone, PlanInfoManager.get_plan_id(), checkin, result, business_day)
+                observe(
+                    phone,
+                    PlanInfoManager.get_plan_id(),
+                    checkin,
+                    result,
+                    business_day,
+                    portal_meta=portal_meta,
+                    user_index=user_index,
+                )
             except Exception:
                 logging.exception("同步个人打卡页面状态失败")
             logging.info(result)

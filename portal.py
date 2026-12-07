@@ -10,7 +10,7 @@ from importlib import import_module
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from flask import Flask, abort, g, redirect, render_template, request, session, url_for
+from flask import Flask, Response, abort, g, redirect, render_template, request, session, url_for
 
 from portal_store import CST_TYPES, PortalStore, account_key, normalize_phone
 
@@ -65,6 +65,8 @@ def create_app(*, secret=None, origin=None, config_path=None, store=None, provid
                 raise ValueError("打卡配置有重复手机号")
             seen.add(key)
             settings = config.get("portal", {})
+            if not isinstance(settings, dict):
+                settings = {}
             email = settings.get("login_email", "").strip() if isinstance(settings.get("login_email", ""), str) else ""
             if email and "@" in email and not any(c.isspace() or c in ",;<>" for c in email):
                 subject = settings.get("provider_subject") or None
@@ -73,7 +75,11 @@ def create_app(*, secret=None, origin=None, config_path=None, store=None, provid
                 emails.add(email.casefold())
                 if subject:
                     subjects.add(subject)
-                result[key] = (phone, email, config.get("smtp", {}), subject)
+                try:
+                    account_index = int(settings.get("account_index"))
+                except (TypeError, ValueError):
+                    account_index = None
+                result[key] = (phone, email, config.get("smtp", {}), subject, account_index)
         return result
 
     def binding(account):
@@ -105,7 +111,7 @@ def create_app(*, secret=None, origin=None, config_path=None, store=None, provid
     def secure(response):
         response.headers.update({
             "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff",
-            "Content-Security-Policy": (f"default-src 'none'; script-src 'nonce-{g.nonce}'; "
+            "Content-Security-Policy": (f"default-src 'none'; img-src 'self'; script-src 'nonce-{g.nonce}'; "
                                         f"style-src 'nonce-{g.nonce}'; frame-ancestors 'none'; "
                                         "base-uri 'none'; form-action 'self'"),
         })
@@ -121,6 +127,20 @@ def create_app(*, secret=None, origin=None, config_path=None, store=None, provid
                               to_list=[email], smtp_config=smtp, private=True)
         return False
 
+    def run_portal_face(action, task_id, account_index):
+        import subprocess
+        import sys
+        try:
+            proc = subprocess.run(
+                [sys.executable, str(ROOT / "portal_face.py"), action, str(task_id), str(account_index)],
+                capture_output=True, text=True, timeout=30, cwd=str(ROOT),
+            )
+            lines = [line for line in proc.stdout.splitlines() if line.strip()]
+            return json.loads(lines[-1]) if lines else {"ok": False, "reason": "internal"}
+        except Exception:
+            app.logger.warning("调用刷脸补卡子进程失败")
+            return {"ok": False, "reason": "internal"}
+
     @app.get("/")
     def index():
         key, account = current_account()
@@ -131,7 +151,11 @@ def create_app(*, secret=None, origin=None, config_path=None, store=None, provid
                     "unavailable": "暂时无法核对，请稍后刷新或在工学云 App 内查看。",
                     "verified": "平台已确认人脸验证通过，但尚未查到签到记录。请在工学云 App 中完成签到后返回核对。",
                     "missing": "平台暂未查到本次签到记录。",
-                    "expired": "请先开始识别；如果原链接已过期，请重新生成。"}
+                    "expired": "请先开始识别；如果原链接已过期，请重新生成。",
+                    "face_ready": "已生成支付宝验证链接，请用本人支付宝完成异地刷脸，然后点击“我已刷脸，服务器打卡”。",
+                    "confirmed": "服务器已完成本次打卡。",
+                    "face_failed": "服务器补卡失败，请稍后重试或联系管理员。",
+                    "not_verified": "平台尚未确认刷脸完成，请完成后再点一次。"}
         return render_template("attendance.html", csrf=csrf(), account=account,
                                rows=rows, labels=CST_TYPES,
                                statuses={**STATUSES, "pending": "等待平台确认", "unavailable": "暂时无法核实"},
@@ -250,6 +274,70 @@ def create_app(*, secret=None, origin=None, config_path=None, store=None, provid
         except Exception:
             app.logger.warning("核验或签到确认请求失败")
             notice = "unavailable"
+        return redirect(url_for("index", notice=notice), code=303)
+
+    @app.get("/tasks/<int:task_id>/qr")
+    def task_qr(task_id):
+        key, account = current_account()
+        if not account:
+            abort(401)
+        task = store.rows(key, task_id)
+        now = int(time.time())
+        if (task is None or not task["url"] or task["binding"] != binding(account)
+                or (task["expires"] or 0) <= now):
+            abort(404)
+        try:
+            import io
+            import qrcode
+            image = qrcode.make(task["url"])
+            buffer = io.BytesIO()
+            image.save(buffer, format="PNG")
+            return Response(buffer.getvalue(), mimetype="image/png")
+        except Exception:
+            app.logger.warning("生成支付宝验证二维码失败")
+            abort(500)
+
+    @app.post("/tasks/<int:task_id>/face-start")
+    def face_start(task_id):
+        key, account = current_account()
+        if not account:
+            abort(401)
+        task = store.rows(key, task_id)
+        today = datetime.now(CST).date().isoformat()
+        if (task is None or task["status"] != "face" or task["day"] != today
+                or not task["attendance_id"] or not task["request_data"]):
+            return redirect(url_for("index", notice="unavailable"), code=303)
+        if not account[4]:
+            return redirect(url_for("index", notice="unavailable"), code=303)
+        if not store.limit(f"face:{key}:{task_id}:start", 8, 60):
+            abort(429)
+        result = run_portal_face("start", task_id, account[4])
+        notice = "face_ready" if result.get("ok") else "unavailable"
+        return redirect(url_for("index", notice=notice), code=303)
+
+    @app.post("/tasks/<int:task_id>/face-complete")
+    def face_complete(task_id):
+        key, account = current_account()
+        if not account:
+            abort(401)
+        task = store.rows(key, task_id)
+        today = datetime.now(CST).date().isoformat()
+        if (task is None or task["status"] != "face" or task["day"] != today
+                or not task["attendance_id"] or not task["request_data"]):
+            return redirect(url_for("index", notice="unavailable"), code=303)
+        if not task["challenge"]:
+            return redirect(url_for("index", notice="expired"), code=303)
+        if not account[4]:
+            return redirect(url_for("index", notice="unavailable"), code=303)
+        if not store.limit(f"face:{key}:{task_id}:complete", 8, 60):
+            abort(429)
+        result = run_portal_face("submit", task_id, account[4])
+        if result.get("ok"):
+            notice = "confirmed"
+        elif result.get("reason") == "not_verified":
+            notice = "not_verified"
+        else:
+            notice = "face_failed"
         return redirect(url_for("index", notice=notice), code=303)
 
     return app
