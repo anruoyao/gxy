@@ -9,8 +9,13 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from portal_store import CST, PortalStore, account_key
+from portal_store import CST, PortalStore, account_key, digest
 from portal_sync import observe
+
+try:
+    import portal_notify
+except ModuleNotFoundError:
+    portal_notify = None
 
 try:
     from portal import create_app
@@ -79,6 +84,55 @@ class StoreTests(unittest.TestCase):
         row, = self.store.rows(self.key)
         self.assertEqual(row['challenge'], 'out-register-1')
         self.assertEqual(row['binding'], 'viewer-binding')
+
+
+class NotifyTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name)
+        self.db = path / 'state.sqlite3'
+        self.config = path / 'accounts.json'
+        self.config.write_text(json.dumps([{'config': {
+            'user': {'phone': '13000000003'},
+            'portal': {'login_email': 'owner@example.test'},
+            'smtp': {'enable': True, 'host': 'smtp.example.test', 'port': 465,
+                     'username': 'mailer@example.test', 'password': 'x'},
+        }}]), encoding='utf-8')
+        self.captured = {}
+
+    def test_face_notification_contains_24h_login_link(self):
+        if portal_notify is None:
+            self.skipTest('portal_notify unavailable')
+
+        def fake(title, text, html, to_list=None, smtp_config=None, private=False):
+            self.captured.update(title=title, text=text, html=html,
+                                 to_list=to_list, private=private)
+            return True
+
+        with patch.dict(os.environ, {
+            'ATTENDANCE_PORTAL_SECRET': SECRET,
+            'ATTENDANCE_PORTAL_DB': str(self.db),
+            'ATTENDANCE_PORTAL_CONFIG': str(self.config),
+            'ATTENDANCE_PORTAL_ORIGIN': ORIGIN,
+        }), patch.object(portal_notify, '_send_mail', fake):
+            ok = portal_notify.notify_face_required('13000000003', 'START', '上班', '需要人脸认证')
+
+        self.assertTrue(ok)
+        self.assertEqual(self.captured['to_list'], ['owner@example.test'])
+        self.assertTrue(self.captured['private'])
+        self.assertIn('24 小时内有效', self.captured['text'])
+        self.assertIn('不要打开工学云', self.captured['html'])
+        self.assertIn('#b91c1c', self.captured['html'])
+        match = re.search(r'https://portal\.example\.test/confirm#([A-Za-z0-9_-]+)',
+                          self.captured['text'])
+        self.assertIsNotNone(match)
+        store = PortalStore(str(self.db))
+        with store.connection() as db:
+            row = db.execute('SELECT expires FROM login_token WHERE hash=?',
+                             (digest(match.group(1)),)).fetchone()
+        self.assertIsNotNone(row)
+        self.assertGreater(row['expires'], int(time.time()) + 86000)
 
 
 @unittest.skipUnless(create_app, 'Flask is not installed')

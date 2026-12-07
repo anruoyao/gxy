@@ -157,6 +157,11 @@ def clock_in(force_type: dict[str, str] = None, description: str = "") -> dict:
                     ),
                     "request_data": success.get("request_data"),
                 }
+                try:
+                    from portal_notify import notify_face_required
+                    notify_face_required(phone, checkin_type, display_type, message)
+                except Exception:
+                    logger.exception("发送人脸识别通知失败")
             send_verification_alert(
                 phone=phone,
                 checkin_type=display_type,

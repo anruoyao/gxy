@@ -28,6 +28,12 @@
     .actions button { min-height:40px; } .empty { padding:24px 0; border-top:1px solid var(--line); color:var(--muted); }
     .help { font-size:13px; color:var(--muted); margin:12px 0 0; } .logout { border:0; min-height:40px; padding:8px; background:transparent; color:var(--muted); }
     .qr { display:block; width:220px; height:220px; margin:12px 0; border:1px solid var(--line); border-radius:6px; background:#fff; }
+    .modal[hidden] { display:none; }
+    .modal { position:fixed; inset:0; z-index:50; display:flex; align-items:center; justify-content:center; padding:20px; background:rgba(23,32,29,.55); }
+    .modal-card { width:100%; max-width:420px; background:var(--paper); border-radius:10px; padding:22px; box-shadow:0 18px 50px rgba(0,0,0,.25); }
+    .modal-card h2 { margin:0 0 10px; font-size:18px; }
+    .modal-card p { margin:0 0 18px; color:var(--ink); line-height:1.65; }
+    .danger { color:#b91c1c; font-weight:700; }
     .refresh { display:inline-flex; margin:0 0 12px; color:var(--green); font-size:14px; font-weight:600; }
     @media (max-width:480px) { main { padding:18px 16px 36px; } header { padding:13px 16px; } .task { grid-template-columns:1fr; gap:10px; } .actions form { flex:1; } .actions button { width:100%; } }
   </style>
@@ -81,19 +87,22 @@
               {% if link %}
                 <div class="actions"><a href="{{ row['url'] }}" rel="noreferrer">打开支付宝验证</a></div>
                 <img class="qr" src="{{ url_for('task_qr', task_id=row['id']) }}" alt="支付宝验证二维码" width="220" height="220">
-              {% elif not row['challenge'] %}
-                <div class="actions">
-                  <form method="post" action="{{ url_for('face_start', task_id=row['id']) }}">
-                    <input type="hidden" name="csrf" value="{{ csrf }}">
-                    <button type="submit">开始识别</button>
-                  </form>
-                </div>
               {% else %}
                 <div class="actions">
-                  <form method="post" action="{{ url_for('face_start', task_id=row['id']) }}">
-                    <input type="hidden" name="csrf" value="{{ csrf }}">
-                    <button class="secondary" type="submit">重新生成验证链接</button>
-                  </form>
+                  <button type="button" data-face-modal="face-modal-{{ row['id'] }}">{{ '重新生成验证链接' if row['challenge'] else '开始识别' }}</button>
+                </div>
+                <form id="face-start-form-{{ row['id'] }}" method="post" action="{{ url_for('face_start', task_id=row['id']) }}" hidden>
+                  <input type="hidden" name="csrf" value="{{ csrf }}">
+                </form>
+                <div class="modal" id="face-modal-{{ row['id'] }}" hidden role="dialog" aria-modal="true" aria-labelledby="face-modal-title-{{ row['id'] }}">
+                  <div class="modal-card">
+                    <h2 id="face-modal-title-{{ row['id'] }}">开始人脸认证</h2>
+                    <p>请使用本人支付宝完成刷脸。认证完成后 <b class="danger">不要打开工学云</b>，请返回此页面点击“我已刷脸，服务器打卡”。</p>
+                    <div class="actions">
+                      <button type="button" class="secondary" data-face-close>取消</button>
+                      <button type="submit" form="face-start-form-{{ row['id'] }}">我已了解，开始认证</button>
+                    </div>
+                  </div>
                 </div>
               {% endif %}
               {% if row['challenge'] %}
@@ -121,5 +130,21 @@
     {% else %}<p class="empty">暂无签到状态记录。</p>{% endif %}
   </main>
 {% endif %}
+<script nonce="{{ g.nonce }}">
+(function () {
+  document.querySelectorAll('[data-face-modal]').forEach(function (button) {
+    button.addEventListener('click', function () {
+      var modal = document.getElementById(button.getAttribute('data-face-modal'));
+      if (modal) modal.hidden = false;
+    });
+  });
+  document.querySelectorAll('[data-face-close]').forEach(function (button) {
+    button.addEventListener('click', function () {
+      var modal = button.closest('.modal');
+      if (modal) modal.hidden = true;
+    });
+  });
+})();
+</script>
 </body>
 </html>
