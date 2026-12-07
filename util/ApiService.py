@@ -84,6 +84,9 @@ class ApiService:
             if rsp.get("code") == 200 and rsp.get("msg", "未知错误") == "302":
                 return rsp
 
+            if str(rsp.get("msg")) in {"302", "303", "304"}:
+                return rsp
+
             if rsp.get("code") == 200 or rsp.get("code") == 6111:
                 return rsp
 
@@ -475,7 +478,6 @@ class ApiService:
         }
 
         data.update(ConfigManager.get("clockIn", "location"))
-        original_data = data.copy()
 
         headers = self._get_authenticated_headers(sign_data)
 
@@ -488,184 +490,22 @@ class ApiService:
 
         responses = self._post_request(url, headers, data)
         
-        # 原始逻辑：处理302行为验证码
-        if responses.get("msg") == "302":
-            logger.info("检测到行为验证码，正在通过···")
-            captcha_result = self.solve_click_word_captcha()
-            data["captcha"] = captcha_result["captcha"]
-            rsp = self._post_request(url, headers, data)
-            logger.info(f"打卡结果: {rsp}")
-            # return {"result": True, "data": rsp}
-            logger.info(f"打卡接口返回完整响应(验证码): code={rsp.get('code')}, msg={rsp.get('msg')}, data={rsp.get('data')}")
-            # if rsp.get("code") == 200 or rsp.get("code") == 6111:
-            #     return {"result": True, "data": rsp}
-            # else:
-            #     return {"result": False, "data": rsp, "message": rsp.get("msg", "打卡失败")}
-            result = self._check_clock_in_response(rsp)
-            if str(rsp.get("msg")) == "304":
-                return self._apply_face_fallback(
-                    result, url, headers, original_data, checkin_info
-                )
-            return result
-        
-        # 原代码（点选验证码绕过安全验证）：
-        # elif responses.get("msg") == "304":
-        #     logger.warning("需要安全验证，尝试通过验证码绕过...")
-        #     captcha_result = self.solve_click_word_captcha()
-        #     data["appUuid"] = captcha_result["clientUid"]
-        #     data["captcha"] = captcha_result["captcha"]
-        #     rsp = self._post_request(url, headers, data)
-        #     logger.info(f"安全验证后打卡结果: code={rsp.get('code')}, msg={rsp.get('msg')}, data={rsp.get('data')}")
-        #     return self._check_clock_in_response(rsp)
-        
-        elif responses.get("msg") == "304":
-            verification_result = self._handle_verification(
-                url, headers, data, original_response=responses
-            )
-            return self._apply_face_fallback(
-                verification_result, url, headers, original_data, checkin_info
-            )
+        if str(responses.get("msg")) == "302":
+            try:
+                captcha_result = self.solve_click_word_captcha()
+                data["captcha"] = captcha_result["captcha"]
+                responses = self._post_request(url, headers, data)
+            except Exception as e:
+                logger.warning(f"图形验证码处理失败: {e}")
+                return {
+                    "result": False,
+                    "data": responses,
+                    "message": f"打卡失败(302)：图形验证码未通过：{e}",
+                    "verification_required": True,
+                    "verification_type": "302",
+                }
 
-        elif responses.get("msg") == "303":
-            # 活体检测无法用验证码绕过，直接返回验证状态，由上层发送告警
-            return self._check_clock_in_response(responses)
-
-        else:
-            logger.info(f"打卡接口返回完整响应: code={responses.get('code')}, msg={responses.get('msg')}, data={responses.get('data')}")
-            return self._check_clock_in_response(responses)
-
-    def _handle_verification(self, url, headers, data, original_response=None):
-        """处理验证流程；验证码绕过失败时返回人脸/活体验证状态"""
-        try:
-            _r = self.solve_click_word_captcha()
-            _m = {
-                "appUuid": _r["clientUid"],
-                "captcha": _r["captcha"]
-            }
-            data.update(_m)
-            rsp = self._post_request(url, headers, data)
-            logger.info(f"验证处理后结果: code={rsp.get('code')}, msg={rsp.get('msg')}")
-            return self._check_clock_in_response(rsp)
-        except Exception as e:
-            logger.warning(f"打卡验证码绕过失败，需要人工完成验证: {e}")
-            return {
-                "result": False,
-                "data": original_response or {"msg": "304", "error": str(e)},
-                "message": f"打卡失败(304)：验证码绕过失败，需要支付宝人脸认证：{e}",
-                "verification_required": True,
-                "verification_type": "304",
-            }
-
-    def _apply_face_fallback(self, verification_result: dict, url: str,
-                             headers: Dict[str, str], original_data: Dict[str, Any],
-                             checkin_info: Dict[str, Any]) -> dict:
-        """现有验证流程失败后，执行一次 304 兜底；失败时保留告警标记"""
-        if verification_result.get("result"):
-            return verification_result
-
-        fallback_result = self._try_bypass_face_recognition(
-            url, headers, original_data, checkin_info
-        )
-        if fallback_result and fallback_result.get("result"):
-            logger.info("人脸认证兜底通过，按打卡成功处理")
-            return fallback_result
-
-        if not verification_result.get("verification_required"):
-            verification_result = {
-                **verification_result,
-                "verification_required": True,
-                "verification_type": "304",
-                "message": verification_result.get("message")
-                or "打卡失败(304)：需要支付宝人脸认证",
-            }
-        logger.info("人脸认证兜底未通过，标记失败并通知")
-        return verification_result
-
-    @staticmethod
-    def _build_bypass_device():
-        """构造绕过用的设备信息，返回 (请求体 device, 签名用 device)"""
-        device = ConfigManager.get("device")
-        if isinstance(device, dict):
-            modified = dict(device)
-            modified["isPhysicalDevice"] = False
-            return modified, json.dumps(modified, ensure_ascii=False)
-
-        device_str = str(device or "")
-        modified = re.sub(
-            r"(isPhysicalDevice\s*:\s*)true",
-            r"\1false",
-            device_str,
-            flags=re.IGNORECASE,
-        )
-        if modified == device_str and device_str:
-            stripped = device_str.rstrip()
-            if stripped.endswith("}"):
-                inner = stripped[:-1].rstrip()
-                if inner and not inner.endswith(","):
-                    inner += ", "
-                modified = f"{inner}isPhysicalDevice: false}}"
-        return modified, modified
-
-    def _try_bypass_face_recognition(self, url: str, headers: Dict[str, str],
-                                     original_data: Dict[str, Any],
-                                     checkin_info: Dict[str, Any]) -> Optional[dict]:
-        """
-        304 人脸认证的兜底尝试，仅在现有流程失败后调用一次。
-
-        策略：
-        1. 将设备标记为非物理设备（isPhysicalDevice=false），重新签名后提交；
-        2. 使用旧版 v5 接口再试一次。
-
-        Returns:
-            dict | None: 成功时返回打卡结果，失败返回 None。
-        """
-        logger.info("开始尝试人脸认证兜底...")
-
-        # 策略1：修改设备参数，将 isPhysicalDevice 改为 false
-        logger.info("兜底策略1：修改设备参数 (isPhysicalDevice=false)")
-        try:
-            device_for_body, device_for_sign = self._build_bypass_device()
-            bypass_data = original_data.copy()
-            bypass_data["device"] = device_for_body
-            bypass_data["faceVerified"] = False
-            bypass_data["needFaceVerify"] = False
-
-            if UserInfoManager.get("userType") != "teacher":
-                sign_data = [
-                    device_for_sign,
-                    str(checkin_info.get("type") or ""),
-                    str(PlanInfoManager.get_plan_id() or ""),
-                    str(UserInfoManager.get_userid() or ""),
-                    str(ConfigManager.get("clockIn", "location", "address") or ""),
-                ]
-                bypass_headers = self._get_authenticated_headers(sign_data)
-            else:
-                bypass_headers = headers.copy()
-
-            rsp1 = self._post_request(url, bypass_headers, bypass_data)
-            logger.info(f"兜底策略1响应: code={rsp1.get('code')}, msg={rsp1.get('msg')}")
-            result1 = self._check_clock_in_response(rsp1)
-            if result1.get("result"):
-                logger.info("人脸认证兜底策略1成功")
-                return result1
-        except Exception as e:
-            logger.warning(f"人脸认证兜底策略1失败: {e}")
-
-        # 策略2：尝试使用旧版本 API（v5）
-        logger.info("兜底策略2：尝试旧版接口 (v5/save)")
-        try:
-            old_url = "attendence/clock/v5/save"
-            rsp2 = self._post_request(old_url, headers, original_data)
-            logger.info(f"兜底策略2响应: code={rsp2.get('code')}, msg={rsp2.get('msg')}")
-            result2 = self._check_clock_in_response(rsp2)
-            if result2.get("result"):
-                logger.info("人脸认证兜底策略2成功")
-                return result2
-        except Exception as e:
-            logger.warning(f"人脸认证兜底策略2失败: {e}")
-
-        logger.info("人脸认证兜底未通过")
-        return None
+        return self._check_clock_in_response(responses)
 
     def _check_clock_in_response(self, rsp: Dict[str, Any]) -> dict:
         """检查打卡接口返回结果，根据 msg 和 data 判断是否真正成功
@@ -686,7 +526,6 @@ class ApiService:
         """
         code = rsp.get("code")
         msg = str(rsp.get("msg")) if rsp.get("msg") is not None else ""
-        data = rsp.get("data")
 
         verification_messages = {
             "302": "需要图形验证码，自动验证未通过",
@@ -702,22 +541,6 @@ class ApiService:
                 "verification_type": msg,
             }
 
-        # code 必须为 200
-        if code != 200 and code != 6111:
-            return {"result": False, "data": rsp, "message": str(msg) if msg else "打卡失败"}
-
-        # msg=success: 明确成功
-        if msg == "success":
+        if code == 200 and msg == "success":
             return {"result": True, "data": rsp}
-
-        # data 为空视为失败
-        if data is None:
-            logger.warning(f"打卡接口返回 data 为空，msg={msg}")
-            return {
-                "result": False,
-                "data": rsp,
-                "message": f"打卡失败：服务器未返回打卡数据(msg={msg})",
-            }
-
-        # 其他情况：有 data 则视为成功
-        return {"result": True, "data": rsp}
+        return {"result": False, "message": msg or "打卡失败"}

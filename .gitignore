@@ -12,4 +12,9 @@
 /user/userInfo.json
 /.idea/misc.xml
 /dist/main.log
+/user/portal.sqlite3*
+*.sqlite-wal
+*.sqlite-shm
+__pycache__/
+*.pyc
 /main.log

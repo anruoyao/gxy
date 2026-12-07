@@ -1,6 +1,7 @@
 import html as html_lib
 import logging
 import smtplib
+import ssl
 from datetime import datetime, timezone, timedelta
 from email.header import Header
 from email.mime.multipart import MIMEMultipart
@@ -196,9 +197,18 @@ def _get_admin_email() -> str:
 
 def _send_mail(title: str, text_body: str, html_body: str,
                to_list: list[str] | None = None,
-               smtp_config: dict | None = None) -> bool:
-    """发送邮件；to_list 为空时使用当前用户配置的 smtp.to"""
-    smtp_config = smtp_config or ConfigManager.get("smtp", default={})
+               smtp_config: dict | None = None,
+               private: bool = False) -> bool:
+    """发送邮件；private 模式只允许指定一个收件人且不记录地址。"""
+    if private:
+        smtp_config = smtp_config or {}
+        recipients = _dedup_recipients(to_list)
+        if len(recipients) != 1:
+            logger.warning("私密邮件必须指定唯一收件人")
+            return False
+    else:
+        smtp_config = smtp_config or ConfigManager.get("smtp", default={})
+        recipients = _dedup_recipients(to_list if to_list is not None else smtp_config.get("to", []))
 
     if not smtp_config.get("enable", False):
         logger.info("SMTP 未启用，跳过邮件发送")
@@ -209,8 +219,6 @@ def _send_mail(title: str, text_body: str, html_body: str,
     username = smtp_config.get("username")
     password = smtp_config.get("password")
     from_name = smtp_config.get("from", "工学云打卡通知")
-    recipients = _dedup_recipients(to_list if to_list is not None else smtp_config.get("to", []))
-
     if not host or not username or not password:
         logger.warning("SMTP 配置不完整，跳过邮件发送")
         return False
@@ -228,21 +236,22 @@ def _send_mail(title: str, text_body: str, html_body: str,
         msg.attach(MIMEText(text_body, "plain", "utf-8"))
         msg.attach(MIMEText(html_body, "html", "utf-8"))
 
+        context = ssl.create_default_context() if private else None
         if port == 465:
-            server = smtplib.SMTP_SSL(host, port, timeout=10)
+            server = smtplib.SMTP_SSL(host, port, timeout=10, context=context)
         else:
             server = smtplib.SMTP(host, port, timeout=10)
-            server.starttls()
+            server.starttls(context=context)
 
         server.login(username, password)
         server.sendmail(username, recipients, msg.as_string())
         server.quit()
 
-        logger.info(f"邮件发送成功，收件人: {recipients}")
+        logger.info("私密登录邮件发送成功" if private else f"邮件发送成功，收件人: {recipients}")
         return True
 
     except Exception as e:
-        logger.error(f"邮件发送失败: {e}")
+        logger.error("私密登录邮件发送失败" if private else f"邮件发送失败: {e}")
         return False
 
 

@@ -127,7 +127,13 @@ def execute_tasks_for_user(user_index: int, results: list | None = None) -> bool
         logging.info(f"打卡模式：{ConfigManager.get('clockIn', 'mode', default='single')}，共 {len(checkin_types)} 次打卡")
 
         for checkin in checkin_types:
+            business_day = datetime.now(CST).date().isoformat()
             result = clock_in(force_type=checkin)
+            try:
+                from portal_sync import observe
+                observe(phone, PlanInfoManager.get_plan_id(), checkin, result, business_day)
+            except Exception:
+                logging.exception("同步个人打卡页面状态失败")
             logging.info(result)
             checkin_results.append({
                 "type": checkin.get("type"),
@@ -147,7 +153,7 @@ def execute_tasks_for_user(user_index: int, results: list | None = None) -> bool
         if failed:
             reasons = "；".join(
                 f"{item.get('display') or item.get('type')}："
-                f"{'需要人脸验证' if item.get('verification_required') else (item.get('message') or '失败')}"
+                f"{item.get('message') or ('需要验证' if item.get('verification_required') else '失败')}"
                 for item in failed
             )
             logging.warning(f"用户 {phone_masked} 打卡失败：{reasons}")

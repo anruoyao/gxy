@@ -135,17 +135,17 @@ def clock_in(force_type: dict[str, str] = None, description: str = "") -> dict:
             "success": False,
             "skipped": False,
             "verification_required": verification_required,
+            "verification_type": success.get("verification_type"),
             "message": message,
             "type": checkin_type,
             "display": display_type,
         }
-        if verification_required:
-            # 303/304 等需要人工验证：发送人脸验证告警邮件
+        if result["verification_type"] in {"303", "304"}:
+            # 303/304 需要本人在官方 App 内完成；不在日志或邮件中泄露验证资料。
             send_verification_alert(
                 phone=phone,
                 checkin_type=display_type,
                 message=message,
-                response_data=success.get("data"),
                 location=location,
             )
         else:
