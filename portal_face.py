@@ -70,7 +70,7 @@ def main():
     task = _store_task(store, phone, task_id)
     if task is None or task["status"] != "face":
         return _fail("task_missing")
-    if not task["attendance_id"] or not task["request_data"]:
+    if not task["request_data"]:
         return _fail("task_incomplete")
 
     ConfigManager.set_current_user(account_index)

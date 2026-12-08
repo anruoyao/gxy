@@ -65,6 +65,12 @@ class StoreTests(unittest.TestCase):
         row, = self.store.rows(self.key)
         self.assertIsNone(row['url'])
 
+    def test_reusable_token_can_be_used_more_than_once(self):
+        self.store.save_token('reusable-token', 'account', 'binding',
+                              int(time.time()) + 86400, reusable=True)
+        self.assertIsNotNone(self.store.consume_token('reusable-token'))
+        self.assertIsNotNone(self.store.consume_token('reusable-token'))
+
     def test_face_task_metadata_and_link_are_stored(self):
         meta = {
             'attendance_id': 'attendance-1',
@@ -129,10 +135,11 @@ class NotifyTests(unittest.TestCase):
         self.assertIsNotNone(match)
         store = PortalStore(str(self.db))
         with store.connection() as db:
-            row = db.execute('SELECT expires FROM login_token WHERE hash=?',
+            row = db.execute('SELECT expires, reusable FROM login_token WHERE hash=?',
                              (digest(match.group(1)),)).fetchone()
         self.assertIsNotNone(row)
         self.assertGreater(row['expires'], int(time.time()) + 86000)
+        self.assertEqual(row['reusable'], 1)
 
 
 @unittest.skipUnless(create_app, 'Flask is not installed')

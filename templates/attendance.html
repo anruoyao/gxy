@@ -79,7 +79,7 @@
             <p class="state">{{ status }}</p>
             <p>更新于 {{ row['updated']|datetime_cst }}（北京时间）</p>
             {% set active = face and row['day'] == today %}
-            {% set alipay = active and row['attendance_id'] and row['request_data'] %}
+            {% set alipay = active and row['request_data'] %}
             {% set link = alipay and row['binding'] == viewer_binding and row['url'] and row['expires'] and row['expires'] > now_ts %}
             {% set provider_link = active and row['binding'] == viewer_binding and row['url'] and row['expires'] and row['expires'] > now_ts %}
             {% if alipay %}

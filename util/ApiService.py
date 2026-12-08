@@ -432,6 +432,8 @@ class ApiService:
     ) -> dict:
         """刷脸完成后由服务器提交补卡（attendanceReplace/v6/save）"""
         data = dict(request_data or {})
+        attendance_id = attendance_id or uuid.uuid4().hex
+        logger.info("补卡提交 attendanceId=%s", attendance_id)
         data.update({
             "attendanceId": attendance_id,
             "outRegisterNo": out_register_no,

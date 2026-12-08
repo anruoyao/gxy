@@ -46,7 +46,7 @@ class PortalStore:
                 );
                 CREATE TABLE IF NOT EXISTS login_token (
                     hash TEXT PRIMARY KEY, account TEXT NOT NULL, binding TEXT NOT NULL,
-                    expires INTEGER NOT NULL
+                    expires INTEGER NOT NULL, reusable INTEGER NOT NULL DEFAULT 0
                 );
                 CREATE TABLE IF NOT EXISTS rate_limit (
                     key TEXT PRIMARY KEY, until INTEGER NOT NULL, count INTEGER NOT NULL
@@ -61,6 +61,9 @@ class PortalStore:
             ):
                 if name not in columns:
                     db.execute(f"ALTER TABLE attendance ADD COLUMN {name} {ddl}")
+            token_columns = {row[1] for row in db.execute("PRAGMA table_info(login_token)")}
+            if "reusable" not in token_columns:
+                db.execute("ALTER TABLE login_token ADD COLUMN reusable INTEGER NOT NULL DEFAULT 0")
 
     @contextmanager
     def connection(self, *, write=False):
@@ -85,16 +88,23 @@ class PortalStore:
                        ON CONFLICT(key) DO UPDATE SET count=count+1""", (key, now + seconds))
         return True
 
-    def save_token(self, token, account, binding, expires):
+    def save_token(self, token, account, binding, expires, reusable=False):
         with self.connection(write=True) as db:
             db.execute("DELETE FROM login_token WHERE expires <= ?", (int(time.time()),))
-            db.execute("INSERT INTO login_token VALUES (?, ?, ?, ?)", (digest(token), account, binding, expires))
+            db.execute("INSERT OR REPLACE INTO login_token(hash, account, binding, expires, reusable) "
+                       "VALUES (?, ?, ?, ?, ?)",
+                       (digest(token), account, binding, expires, 1 if reusable else 0))
 
     def consume_token(self, token):
         with self.connection(write=True) as db:
             row = db.execute("SELECT * FROM login_token WHERE hash=?", (digest(token),)).fetchone()
-            db.execute("DELETE FROM login_token WHERE hash=?", (digest(token),))
-            return row if row and row['expires'] > time.time() else None
+            if not row or row['expires'] <= time.time():
+                if row:
+                    db.execute("DELETE FROM login_token WHERE hash=?", (digest(token),))
+                return None
+            if not row['reusable']:
+                db.execute("DELETE FROM login_token WHERE hash=?", (digest(token),))
+            return row
 
     def record_attempt(self, account, day, kind, plan, status,
                        attendance_id=None, certify_id=None,

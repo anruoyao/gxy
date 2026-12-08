@@ -54,7 +54,8 @@ def notify_face_required(phone, checkin_type, display=None, message=""):
     binding = account_key(secret, json.dumps([email, subject], ensure_ascii=False))
     token = secrets.token_urlsafe(32)
     store = PortalStore(db_path)
-    store.save_token(token, account_key(secret, phone), binding, int(time.time()) + 86400)
+    store.save_token(token, account_key(secret, phone), binding,
+                     int(time.time()) + 86400, reusable=True)
     link = f"{origin}/confirm#{token}"
     masked_phone = f"{phone[:3]}****{phone[-4:]}"
     title = "工学云打卡需要支付宝人脸识别"

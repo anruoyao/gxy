@@ -305,7 +305,7 @@ def create_app(*, secret=None, origin=None, config_path=None, store=None, provid
         task = store.rows(key, task_id)
         today = datetime.now(CST).date().isoformat()
         if (task is None or task["status"] != "face" or task["day"] != today
-                or not task["attendance_id"] or not task["request_data"]):
+                or not task["request_data"]):
             return redirect(url_for("index", notice="unavailable"), code=303)
         if not account[4]:
             return redirect(url_for("index", notice="unavailable"), code=303)
@@ -326,7 +326,7 @@ def create_app(*, secret=None, origin=None, config_path=None, store=None, provid
         task = store.rows(key, task_id)
         today = datetime.now(CST).date().isoformat()
         if (task is None or task["status"] != "face" or task["day"] != today
-                or not task["attendance_id"] or not task["request_data"]):
+                or not task["request_data"]):
             return redirect(url_for("index", notice="unavailable"), code=303)
         if not task["challenge"]:
             return redirect(url_for("index", notice="expired"), code=303)
