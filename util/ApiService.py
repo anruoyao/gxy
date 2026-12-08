@@ -439,7 +439,7 @@ class ApiService:
             "outRegisterNo": out_register_no,
             "certifyId": certify_id,
             "attendanceType": "REPLACE",
-            "isReplace": True,
+            "isReplace": 1,
         })
 
         sign_data = [
