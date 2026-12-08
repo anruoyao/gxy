@@ -7,13 +7,9 @@ from util.HelperFunctions import CST
 
 logger = logging.getLogger(__name__)
 
-# 分散打卡窗口（中国标准时间）
-# 早上：07:00-11:00，晚上：16:00-20:00，休息日：08:00-14:00
-# 相邻账号间隔不小于 30 分钟
+# 隔天打卡窗口（中国标准时间）：09:00-12:00，相邻账号间隔不小于 30 分钟
 SPREAD_WINDOWS = {
-    "morning": {"start": "07:00", "end": "11:00", "min_gap_minutes": 30},
-    "evening": {"start": "16:00", "end": "20:00", "min_gap_minutes": 30},
-    "holiday": {"start": "08:00", "end": "14:00", "min_gap_minutes": 30},
+    "midday": {"start": "09:00", "end": "12:00", "min_gap_minutes": 30},
 }
 
 
