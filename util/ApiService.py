@@ -423,6 +423,53 @@ class ApiService:
             {"outRegisterNo": out_register_no},
         )
 
+    def submit_face_clock_in(
+            self,
+            request_data: Dict[str, Any],
+            out_register_no: Optional[str] = None,
+            certify_id: Optional[str] = None,
+    ) -> dict:
+        """刷脸完成后按普通打卡重新提交（不创建补签申请）。
+
+        304 后的正确定位是“本次签到”，不是补签；补签需要老师/企业导师审核。
+        """
+        data = dict(request_data or {})
+        data.update({
+            "outRegisterNo": out_register_no,
+            "certifyId": certify_id,
+            "attendanceType": None,
+            "isReplace": None,
+        })
+        sign_data = [
+            data.get("device"),
+            data.get("type"),
+            data.get("planId"),
+            data.get("userId"),
+            data.get("address"),
+        ]
+        try:
+            headers = self._get_authenticated_headers(sign_data)
+            rsp = self._post_request("attendence/clock/v6/save", headers, data)
+            if str(rsp.get("msg")) == "302":
+                try:
+                    captcha_result = self.solve_click_word_captcha()
+                    data["captcha"] = captcha_result["captcha"]
+                    headers = self._get_authenticated_headers(sign_data)
+                    rsp = self._post_request("attendence/clock/v6/save", headers, data)
+                except Exception as e:
+                    logger.warning(f"刷脸后普通打卡验证码处理失败: {e}")
+                    return {
+                        "result": False,
+                        "data": rsp,
+                        "message": f"刷脸后打卡失败(302)：图形验证码未通过：{e}",
+                        "verification_required": True,
+                        "verification_type": "302",
+                    }
+        except Exception as e:
+            logger.warning(f"刷脸后普通打卡提交失败: {e}")
+            return {"result": False, "message": str(e)}
+        return self._check_clock_in_response(rsp)
+
     def submit_attendance_replace(
             self,
             request_data: Dict[str, Any],

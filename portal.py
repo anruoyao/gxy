@@ -18,7 +18,8 @@ ROOT = Path(__file__).resolve().parent
 CST = timezone(timedelta(hours=8))
 STATUSES = {
     "face": "需要支付宝人脸识别", "liveness": "需要活体检测", "captcha": "需要图形验证码",
-    "reported": "定时任务报告成功", "confirmed": "已打卡", "failed": "签到未完成",
+    "reported": "定时任务报告成功", "confirmed": "已打卡",
+    "replace_pending": "补签待确认（需老师/企业导师审核）", "failed": "签到未完成",
 }
 
 
@@ -154,7 +155,8 @@ def create_app(*, secret=None, origin=None, config_path=None, store=None, provid
                     "expired": "请先开始识别；如果原链接已过期，请重新生成。",
                     "face_ready": "已生成支付宝验证链接，请用本人支付宝完成异地刷脸，然后点击“完成认证”。",
                     "confirmed": "服务器已完成本次打卡。",
-                    "face_failed": "服务器补卡失败，请稍后重试或联系管理员。",
+                    "replace_pending": "已提交补签申请，需要老师/企业导师在工学云补签审核中确认。",
+                    "face_failed": "服务器提交失败，请稍后重试或联系管理员。",
                     "not_verified": "平台尚未确认刷脸完成，请完成后再点一次。"}
         return render_template("attendance.html", csrf=csrf(), account=account,
                                rows=rows, labels=CST_TYPES,
@@ -339,7 +341,7 @@ def create_app(*, secret=None, origin=None, config_path=None, store=None, provid
             app.logger.warning("刷脸补卡失败: reason=%s message=%s",
                                result.get("reason"), str(result.get("message") or "")[:200])
         if result.get("ok"):
-            notice = "confirmed"
+            notice = "replace_pending" if result.get("status") == "replace_pending" else "confirmed"
         elif result.get("reason") == "not_verified":
             notice = "not_verified"
         else:

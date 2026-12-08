@@ -68,7 +68,7 @@
   <main>
     <div class="intro"><strong>{{ account[0][:3] }}****{{ account[0][-4:] }}</strong><span>最近的打卡任务</span></div>
     <a class="refresh" href="{{ url_for('index') }}">刷新打卡状态</a>
-    {% if notice in messages %}<div class="notice {{ 'alert' if notice in ('pending','expired','unavailable','face_failed','not_verified') else '' }}" role="status">{{ messages[notice] }}</div>{% endif %}
+    {% if notice in messages %}<div class="notice {{ 'alert' if notice in ('pending','expired','unavailable','face_failed','not_verified','replace_pending') else '' }}" role="status">{{ messages[notice] }}</div>{% endif %}
     {% if rows %}
       {% for row in rows %}
         {% set face = row['status'] == 'face' %}

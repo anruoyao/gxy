@@ -46,6 +46,16 @@ def _store_task(store, phone, task_id):
     return task
 
 
+def _record_state(api, day, kind):
+    try:
+        for record in api.get_checkin_info():
+            if str(record.get("createTime", "")).startswith(day) and record.get("type") == kind:
+                return record.get("state")
+    except Exception:
+        return None
+    return None
+
+
 def _fail(reason, message=""):
     print(json.dumps({"ok": False, "reason": reason, "message": message}, ensure_ascii=False))
     return 1
@@ -101,17 +111,19 @@ def main():
         if query.get("code") != 200:
             return _fail("not_verified", str(query.get("msg") or ""))
         request_data = json.loads(task["request_data"])
-        result = api.submit_attendance_replace(
+        result = api.submit_face_clock_in(
             request_data,
-            task["attendance_id"],
             out_register_no,
             task["certify_id"],
         )
         if not result.get("result"):
-            return _fail("submit_failed", str(result.get("message") or ""))
-        if not store.transition(task, "confirmed"):
+            reason = "not_verified" if result.get("verification_type") == "304" else "submit_failed"
+            return _fail(reason, str(result.get("message") or ""))
+        state = _record_state(api, task["day"], task["kind"])
+        status = "replace_pending" if state == "APPLYINT" else "confirmed"
+        if not store.transition(task, status):
             return _fail("stale")
-        print(json.dumps({"ok": True}, ensure_ascii=False))
+        print(json.dumps({"ok": True, "status": status}, ensure_ascii=False))
         return 0
     except Exception as exc:
         return _fail("internal", str(exc)[:200])
