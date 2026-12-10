@@ -30,7 +30,8 @@ def notify_face_required(phone, checkin_type, display=None, message=""):
     day = datetime.now(CST).date().isoformat()
     dedup_key = (phone, checkin_type, day)
     if dedup_key in _sent:
-        return False
+        # 本次运行已经成功发过同一账号/类型的识别邮件
+        return True
 
     data = json.loads(Path(config_path).read_text(encoding="utf-8"))
     items = data if isinstance(data, list) else [data]

@@ -398,7 +398,8 @@ def _extract_verification_fields(data) -> list[tuple[str, str]]:
 
 
 def send_verification_alert(phone: str, checkin_type: str, message: str = "",
-                            response_data=None, location: str = "") -> bool:
+                            response_data=None, location: str = "",
+                            portal_email_sent: bool = False) -> bool:
     """
     发送人脸/活体验证告警邮件。
 
@@ -413,6 +414,7 @@ def send_verification_alert(phone: str, checkin_type: str, message: str = "",
         message (str): 服务端返回消息。
         response_data: 接口原始响应，用于提取 certifyId/outRegisterNo/URL。
         location (str): 打卡地点。
+        portal_email_sent (bool): 是否已发送包含门户登录链接的打卡识别邮件。
 
     Returns:
         bool: 发送成功返回 True，否则返回 False。
@@ -440,9 +442,17 @@ def send_verification_alert(phone: str, checkin_type: str, message: str = "",
     if fields:
         details.extend(fields)
     else:
-        details.append(("验证信息", "服务端未返回 certifyId/URL，请打开 App 查看"))
+        details.append((
+            "验证信息",
+            "服务端未返回 certifyId/URL，请查看另一封支付宝人脸识别邮件"
+            if portal_email_sent else
+            "服务端未返回 certifyId/URL，请打开 App 查看",
+        ))
     details.append((
         "处理建议",
+        "请查看另一封“工学云打卡需要支付宝人脸识别”邮件，在邮件中打开链接完成认证；"
+        "认证完成后服务器会提交本次打卡。"
+        if portal_email_sent else
         "请尽快在手机 App 完成人脸验证，验证后重新执行打卡；若上方有验证链接，可尝试在异地手机打开。",
     ))
 

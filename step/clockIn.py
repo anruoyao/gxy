@@ -141,6 +141,7 @@ def clock_in(force_type: dict[str, str] = None, description: str = "") -> dict:
             "display": display_type,
         }
         if result["verification_type"] in {"303", "304"}:
+            notification_sent = False
             # 303/304 需要本人在官方 App 内完成；不在日志或邮件中泄露验证资料。
             if result["verification_type"] == "304":
                 raw = success.get("data") or {}
@@ -159,7 +160,9 @@ def clock_in(force_type: dict[str, str] = None, description: str = "") -> dict:
                 }
                 try:
                     from portal_notify import notify_face_required
-                    notify_face_required(phone, checkin_type, display_type, message)
+                    notification_sent = bool(notify_face_required(
+                        phone, checkin_type, display_type, message
+                    ))
                 except Exception:
                     logger.exception("发送人脸识别通知失败")
             send_verification_alert(
@@ -167,6 +170,7 @@ def clock_in(force_type: dict[str, str] = None, description: str = "") -> dict:
                 checkin_type=display_type,
                 message=message,
                 location=location,
+                portal_email_sent=notification_sent,
             )
         else:
             # 普通失败：发送打卡失败通知
