@@ -105,7 +105,7 @@
                   </div>
                 </div>
               {% endif %}
-              {% if row['challenge'] %}
+              {% if link %}
                 <div class="actions">
                   <form method="post" action="{{ url_for('face_complete', task_id=row['id']) }}">
                     <input type="hidden" name="csrf" value="{{ csrf }}">

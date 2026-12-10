@@ -309,7 +309,7 @@ def create_app(*, secret=None, origin=None, config_path=None, store=None, provid
         if (task is None or task["status"] != "face" or task["day"] != today
                 or not task["request_data"]):
             return redirect(url_for("index", notice="unavailable"), code=303)
-        if not account[4]:
+        if account[4] is None:
             return redirect(url_for("index", notice="unavailable"), code=303)
         if not store.limit(f"face:{key}:{task_id}:start", 8, 60):
             abort(429)
@@ -332,7 +332,9 @@ def create_app(*, secret=None, origin=None, config_path=None, store=None, provid
             return redirect(url_for("index", notice="unavailable"), code=303)
         if not task["challenge"]:
             return redirect(url_for("index", notice="expired"), code=303)
-        if not account[4]:
+        if not task["expires"] or task["expires"] <= int(time.time()):
+            return redirect(url_for("index", notice="expired"), code=303)
+        if account[4] is None:
             return redirect(url_for("index", notice="unavailable"), code=303)
         if not store.limit(f"face:{key}:{task_id}:complete", 8, 60):
             abort(429)
